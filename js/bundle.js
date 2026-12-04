@@ -60,10 +60,11 @@ function rng(seed) {
 /**
  * dots: [{id, x, y, hw?}] – все значки на карте (подписанные и нет); hw – половина ширины значка (группа шире);
  * want: [{id, w, prio}] – кого подписать, ширина подписи, приоритет (больше – важнее);
- * fixed: [[x0,y0,x1,y1]] – занятые зоны; topLimit – верх первого ряда.
+ * fixed: [[x0,y0,x1,y1]] – занятые зоны; первые softFixed из них (ореолы НС) запасная выноска (loose) может пересечь;
+ * topLimit – верх первого ряда.
  * Возвращает {placed: {id: {r, l}}, dropped: [id], ms}.
  */
-function layoutLabels({ dots, want, fixed = [], topLimit = 12, seed = 1, budgetMs = 2500, rowStep = ROW_STEP, shift = SHIFT, perRow = PER_ROW }) {
+function layoutLabels({ dots, want, fixed = [], softFixed = 0, topLimit = 12, seed = 1, budgetMs = 2500, rowStep = ROW_STEP, shift = SHIFT, perRow = PER_ROW }) {
   const t0 = performance.now();
   const rnd = rng(seed);
   const pos = Object.fromEntries(dots.map(d => [d.id, d]));
@@ -71,15 +72,17 @@ function layoutLabels({ dots, want, fixed = [], topLimit = 12, seed = 1, budgetM
   const grid = [];
   for (let y = topLimit; y <= H_MAP - MARGIN - LH; y += rowStep) grid.push(y);
 
-  function okStatic(id, r, l) {
+  function okStatic(id, r, l, loose) {
+    let bad = false;
     for (const m of marks) {
       if (hit(r, m.r, 6)) return false;
-      if (m.id !== id && leadHits(l, [m.r[0] + 6, m.r[1], m.r[2] - 6, m.r[3]])) return false;
+      if (!loose && m.id !== id && leadHits(l, [m.r[0] + 6, m.r[1], m.r[2] - 6, m.r[3]])) return false;
     }
-    for (const f of fixed) if (hit(r, f, MARGIN) || leadHits(l, f)) return false;
+    fixed.forEach((f, k) => { if (hit(r, f, MARGIN) || (!(loose && k < softFixed) && leadHits(l, f))) bad = true; });
+    if (bad) return false;
     return true;
   }
-  function domain(t) {
+  function domain(t, loose = false) {
     const { x, y } = pos[t.id], w = t.w, all = [];
     for (const ry of grid) {
       let sy, ay, dist;
@@ -92,7 +95,7 @@ function layoutLabels({ dots, want, fixed = [], topLimit = 12, seed = 1, budgetM
         const ax = Math.min(Math.max(x, L + 24), L + w - 24);
         const c = { cost: dist * 6 + Math.abs(ax - x) * 3 + Math.abs(L + 24 - x) * 0.2,
                     r: [L, ry, L + w, ry + LH], l: [x, sy, ax, ay] };
-        if (okStatic(t.id, c.r, c.l)) row.push(c);
+        if (okStatic(t.id, c.r, c.l, loose)) row.push(c);
       }
       row.sort((a, b) => a.cost - b.cost);
       all.push(...row.slice(0, perRow));
@@ -100,7 +103,17 @@ function layoutLabels({ dots, want, fixed = [], topLimit = 12, seed = 1, budgetM
     return all.sort((a, b) => a.cost - b.cost);
   }
 
-  let items = want.map(t => ({ ...t, D: domain(t) }));
+  // если места нет совсем (значок зажат соседями сверху и снизу), выноске разрешено пройти под чужим значком:
+  // лучше линия под значком, чем красный поезд без подписи
+  // у подписей с флагом loose (красные) такие места есть всегда как запасные: дороже обычных, берутся, когда обычные заняты
+  let items = want.map(t => {
+    const D = domain(t);
+    if (D.length && !t.loose) return { ...t, D };
+    const key = c => c.r.join(","), have = new Set(D.map(key));
+    const extra = domain(t, true).filter(c => !have.has(key(c))).map(c => ({ ...c, cost: c.cost + 3000 }));
+    return { ...t, D: [...D, ...extra] };
+  });
+  const empty = items.filter(t => !t.D.length).map(t => t.id);
   const byId = Object.fromEntries(items.map(t => [t.id, t]));
   const dropped = items.filter(t => !t.D.length).map(t => t.id);
 
@@ -121,6 +134,36 @@ function layoutLabels({ dots, want, fixed = [], topLimit = 12, seed = 1, budgetM
           c = cand; break;
         }
       }
+      // место занято одной-двумя подписями важнее: пробуем пересадить их на другие места; пересаженная может
+      // вытеснить только подписи менее важные, чем t (они уходят в очередь), – берём вариант с наименьшим вытеснением
+      if (!c) {
+        let best = null;
+        for (const cand of t.D.slice(0, 200)) {
+          const all = Object.keys(sel).filter(u => !pairOk(cand, sel[u]));
+          const conf = all.filter(u => byId[u].prio >= t.prio), lo = all.filter(u => byId[u].prio < t.prio);
+          if (!conf.length || conf.length > 2 || lo.length > 4) continue;
+          const rest = Object.keys(sel).filter(u => !all.includes(u));
+          const moves = {}, bump = new Set(lo);
+          for (const u of conf) {
+            let pick = null, pickBump = null;
+            for (const c2 of byId[u].D) {
+              if (!pairOk(c2, cand) || Object.values(moves).some(o => !pairOk(c2, o))) continue;
+              const b = rest.filter(x => !pairOk(c2, sel[x]));
+              if (b.some(x => byId[x].prio >= t.prio)) continue;
+              if (!pick || b.length < pickBump.length) { pick = c2; pickBump = b; if (!b.length) break; }
+            }
+            if (!pick) break;
+            moves[u] = pick; pickBump.forEach(x => bump.add(x));
+          }
+          if (Object.keys(moves).length !== conf.length) continue;
+          if (!best || bump.size < best.bump.size) best = { cand, moves, bump };
+          if (!bump.size) break;
+        }
+        if (best) {
+          best.bump.forEach(x => { delete sel[x]; pending.push(byId[x]); });
+          Object.assign(sel, best.moves); c = best.cand;
+        }
+      }
       if (c) sel[t.id] = c;
     }
     const placed = {};
@@ -128,7 +171,7 @@ function layoutLabels({ dots, want, fixed = [], topLimit = 12, seed = 1, budgetM
     const lost = want.map(t => t.id).filter(id => !sel[id]);
     // проверка правила: у снятой подписи нет места, где ей мешали бы только подписи с меньшим опозданием
     const unfair = lost.filter(id => byId[id].D.some(c => Object.keys(sel).every(u => pairOk(c, sel[u]) || byId[u].prio < byId[id].prio)));
-    return { placed, dropped: lost, unfair, ms: performance.now() - t0 };
+    return { placed, dropped: lost, unfair, empty, ms: performance.now() - t0 };
   }
   items = items.filter(t => t.D.length);
 
@@ -453,7 +496,7 @@ const mk = {
   // отказ инфраструктуры: жёлтый квадрат «!» (треугольник – окна и предупреждения)
   q: s => `<svg class="mk mk-sq" width="${s}" height="${s}" viewBox="0 0 100 100" aria-hidden="true"><rect class="b-q" width="100" height="100" rx="14"/><rect class="g-q" x="43.5" y="19" width="13" height="40" rx="6.5"/><circle class="g-q" cx="50" cy="74" r="7"/></svg>`,
   // норма (опоздание в пределах шкалы): серая точка
-  n: (s, cls = "", st = "") => `<svg class="mk mk-n${cls}" width="${s}" height="${s}" viewBox="0 0 60 60" aria-hidden="true"${st}><circle cx="30" cy="30" r="12"/></svg>`,
+  n: (s, cls = "", st = "", r = 12) => `<svg class="mk mk-n${cls}" width="${s}" height="${s}" viewBox="0 0 60 60" aria-hidden="true"${st}><circle cx="30" cy="30" r="${r}"/></svg>`,
 };
 
 function z1(d) {
@@ -597,8 +640,9 @@ function mapLayers(d, nsl, stOf, opts) {
     nsHtml += `<div class="lbl lbl-ns" style="left:${lx}px;top:${ly}px"><span>${esc(nm(t))}</span><span class="red">НС</span></div>
       ${mk.r(m, " map-mk", ` style="left:${h.x - m / 2}px;top:${h.y - m / 2}px"`)}`;
   });
-  // Группы: поезда ближе 70 px (значки 73 px налезали бы друг на друга) к самому важному поезду группы сливаются в один значок.
-  // Значок группы – плашка с числом: красные + жёлтые («1+2»), или одно число одного цвета.
+  // Группы: поезда ближе 70 px (значки 73 px налезали бы друг на друга) к самому важному поезду группы сливаются в один значок;
+  // потом сливаются и группы, чьи значки налезают друг на друга (ниже).
+  // Значок группы – плашка с числом: все поезда группы по цветам, красные + жёлтые + серые («1+2+3»), или одно число одного цвета.
   // Подпись группы – по самому долгому опозданию: «Т-128 и ещё 2» над «+1:32».
   const pr = t => LV_RANK[lvOf(t)] * 1e6 + t.delay;
   const groups = [];
@@ -606,28 +650,70 @@ function mapLayers(d, nsl, stOf, opts) {
     const p = stOf(t), g = groups.find(g => Math.hypot(g.x - p.x, g.y - p.y) < 70);
     if (g) g.list.push(t); else groups.push({ id: t.id, x: p.x, y: p.y, list: [t] });
   }
-  for (const g of groups) {
+  const fill = g => {
+    g.list.sort((a, b) => pr(b) - pr(a));
     g.lead = g.list[0]; g.lv = lvOf(g.lead); g.red = g.list.filter(t => lvOf(t) === "r").length; g.amb = g.list.filter(t => lvOf(t) === "a").length;
     g.text = g.list.length > 1 ? `${nm(g.lead)} и ещё ${g.list.length - 1}` : nm(g.lead);
-    const digits = g.list.length === 1 ? 0 : g.red && g.amb ? `${g.red}+${g.amb}`.length : String(g.red || g.amb || g.list.length).length;
+    g.gr = g.list.length - g.red - g.amb;
+    g.parts = [[g.red, "red"], [g.amb, "amb"], [g.gr, "sec"]].filter(p => p[0]);
+    const digits = g.list.length === 1 ? 0 : g.parts.map(p => p[0]).join("+").length;
     g.w = digits ? 40 + digits * 32 : 72.8;
+  };
+  groups.forEach(g => { fill(g); g.sx = g.x; g.sy = g.y; });
+  // плашка с числом шире значка: если значки соседних групп налезают друг на друга (зазор меньше 8 px),
+  // сначала значки раздвигаются (каждый не дальше MOVE px от своей станции и в пределах карты);
+  // только если раздвинуть не вышло, группы сливаются в одну – у более важной; повторять, пока наложений нет
+  const GAP = 8, MOVE = 48, HH = 36.4;
+  const box = g => [g.x - g.w / 2, g.y - HH, g.x + g.w / 2, g.y + HH];
+  const clash = (a, b) => { const p = box(a), q = box(b); return p[0] < q[2] + GAP && q[0] < p[2] + GAP && p[1] < q[3] + GAP && q[1] < p[3] + GAP; };
+  const clamp = g => {
+    const dx = g.x - g.sx, dy = g.y - g.sy, k = Math.hypot(dx, dy) > MOVE ? MOVE / Math.hypot(dx, dy) : 1;
+    g.x = Math.min(Math.max(g.sx + dx * k, g.w / 2 + 4), 2360 - g.w / 2 - 4);
+    g.y = Math.min(Math.max(g.sy + dy * k, HH + 4), 1410 - HH - 4);
+  };
+  const relax = () => {
+    for (let it = 0; it < 80; it++) {
+      let moved = false;
+      for (let i = 0; i < groups.length; i++) for (let j = i + 1; j < groups.length; j++) {
+        const a = groups[i], b = groups[j];
+        if (!clash(a, b)) continue;
+        const p = box(a), q = box(b);
+        const ox = Math.min(p[2], q[2]) + GAP - Math.max(p[0], q[0]), oy = Math.min(p[3], q[3]) + GAP - Math.max(p[1], q[1]);
+        // толкаем по оси меньшего перекрытия, поровну; совпавшие точки – по горизонтали
+        if (ox <= oy) { const s = (a.x <= b.x ? -1 : 1) * (ox / 2 + 0.5); a.x += s; b.x -= s; }
+        else { const s = (a.y <= b.y ? -1 : 1) * (oy / 2 + 0.5); a.y += s; b.y -= s; }
+        clamp(a); clamp(b); moved = true;
+      }
+      if (!moved) return;
+    }
+  };
+  for (let guard = 0; guard < 200; guard++) {
+    relax();
+    let pair = null;
+    for (let i = 0; i < groups.length && !pair; i++) for (let j = i + 1; j < groups.length && !pair; j++) if (clash(groups[i], groups[j])) pair = [groups[i], groups[j]];
+    if (!pair) break;
+    const [keep, drop] = pr(pair[0].list[0]) >= pr(pair[1].list[0]) ? pair : [pair[1], pair[0]];
+    keep.list.push(...drop.list); groups.splice(groups.indexOf(drop), 1); fill(keep);
+    // после слияния все значки снова начинают со своих станций
+    groups.forEach(g => { g.x = g.sx; g.y = g.sy; });
   }
   const dots = groups.map(g => ({ id: g.id, x: g.x, y: g.y, hw: g.w / 2 }));
   // в режиме НС подписаны только красные (жёлтые – только значки), иначе все
   const toLabel = groups.filter(g => !nsl.length || g.red);
-  const want = toLabel.map(g => ({ id: g.id, w: opts.labelWidth({ id: g.text, speed: false, delay: g.lead.delay }), prio: pr(g.lead) }));
-  const res = layoutLabels({ dots, want, fixed, topLimit: nsl.length ? 175 : 12, seed: opts.seed || 1, budgetMs: opts.budgetMs || (want.length > 24 ? 2500 : 1500) });
+  const want = toLabel.map(g => ({ id: g.id, w: opts.labelWidth({ id: g.text, speed: false, delay: g.lead.delay }), prio: pr(g.lead), loose: g.lv === "r" }));
+  const res = layoutLabels({ dots, want, fixed, softFixed: halos.length, topLimit: nsl.length ? 175 : 12, seed: opts.seed || 1, budgetMs: opts.budgetMs || (want.length > 24 ? 2500 : 1500) });
   let lines = "", labels = "", marks = "";
   for (const g of groups) {
     const { x, y } = g, lv = g.lv, t = g.lead;
+    // значок сдвинут от станции: тонкая ножка с точкой показывает, где поезд на самом деле
+    if (Math.hypot(x - g.sx, y - g.sy) > 6) lines += `<line x1="${g.sx}" y1="${g.sy}" x2="${x}" y2="${y}" style="stroke:var(--sec)" stroke-width="3"/><circle cx="${g.sx}" cy="${g.sy}" r="6" style="fill:var(--sec)"/>`;
     // значок по шкале: красный квадрат, жёлтый треугольник, серая точка (опоздание в пределах нормы)
     if (g.list.length > 1) {
-      const num = g.red && g.amb ? `<b class="red">${g.red}</b><i>+</i><b class="amb">${g.amb}</b>`
-        : `<b class="${LV_TXT[lv]}">${g.red || g.amb || g.list.length}</b>`;
+      const num = g.parts.map(p => `<b class="${p[1]}">${p[0]}</b>`).join("<i>+</i>");
       marks += `<span data-g="${esc(g.id)}" class="map-mk grp grp-${lv}" style="left:${x - g.w / 2}px;top:${y - 36.4}px;width:${g.w}px">${num}</span>`;
     } else marks += lv === "r" ? mk.r(72.8, " map-mk", ` data-g="${esc(g.id)}" style="left:${x - 36.4}px;top:${y - 36.4}px"`)
                  : lv === "a" ? mk.a(72.8, " map-mk", ` data-g="${esc(g.id)}" style="left:${x - 36.4}px;top:${y - 36.6}px"`)
-                 : mk.n(72.8, " map-mk", ` data-g="${esc(g.id)}" style="left:${x - 36.4}px;top:${y - 36.4}px"`);
+                 : mk.n(72.8, " map-mk", ` data-g="${esc(g.id)}" style="left:${x - 36.4}px;top:${y - 36.4}px"`, 17);
     const p = res.placed[g.id];
     if (!p) continue;
     const c = lv === "r" ? "var(--red-mk)" : lv === "a" ? "var(--amb-mk)" : "var(--sec)";
@@ -639,7 +725,7 @@ function mapLayers(d, nsl, stOf, opts) {
   return { html: `<img class="map-base" src="assets/${document.documentElement.dataset.theme === "light" ? "base_map_light" : "base_map"}.svg" width="2360" height="1410" alt="Карта сети: регионы закрашены по полигонам, линии – железные дороги">
     <svg class="map-svg" viewBox="0 0 2360 1410" aria-hidden="true">${nsSvg}${lines}</svg>${marks}${nsHtml}${labels}`,
     stats: { groupOf: Object.fromEntries(groups.flatMap(g => g.list.map(t => [t.id, g.id]))), groupSize: Object.fromEntries(groups.map(g => [g.id, g.list.length])),
-      placedIds: Object.keys(res.placed), labeled: Object.keys(res.placed).length, marks: groups.length, grouped: groups.filter(g => g.list.length > 1).length, dropped: res.dropped, unfair: res.unfair || [], ms: Math.round(res.ms), total: d.trains.length } };
+      placedIds: Object.keys(res.placed), labeled: Object.keys(res.placed).length, marks: groups.length, grouped: groups.filter(g => g.list.length > 1).length, dropped: res.dropped, empty: res.empty, unfair: res.unfair || [], ms: Math.round(res.ms), total: d.trains.length } };
 }
 
 // Подгонка под размер зон при любых данных: длинный день недели сокращается,

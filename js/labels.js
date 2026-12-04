@@ -53,10 +53,11 @@ export function rng(seed) {
 /**
  * dots: [{id, x, y, hw?}] – все значки на карте (подписанные и нет); hw – половина ширины значка (группа шире);
  * want: [{id, w, prio}] – кого подписать, ширина подписи, приоритет (больше – важнее);
- * fixed: [[x0,y0,x1,y1]] – занятые зоны; topLimit – верх первого ряда.
+ * fixed: [[x0,y0,x1,y1]] – занятые зоны; первые softFixed из них (ореолы НС) запасная выноска (loose) может пересечь;
+ * topLimit – верх первого ряда.
  * Возвращает {placed: {id: {r, l}}, dropped: [id], ms}.
  */
-export function layoutLabels({ dots, want, fixed = [], topLimit = 12, seed = 1, budgetMs = 2500, rowStep = ROW_STEP, shift = SHIFT, perRow = PER_ROW }) {
+export function layoutLabels({ dots, want, fixed = [], softFixed = 0, topLimit = 12, seed = 1, budgetMs = 2500, rowStep = ROW_STEP, shift = SHIFT, perRow = PER_ROW }) {
   const t0 = performance.now();
   const rnd = rng(seed);
   const pos = Object.fromEntries(dots.map(d => [d.id, d]));
@@ -64,15 +65,17 @@ export function layoutLabels({ dots, want, fixed = [], topLimit = 12, seed = 1, 
   const grid = [];
   for (let y = topLimit; y <= H_MAP - MARGIN - LH; y += rowStep) grid.push(y);
 
-  function okStatic(id, r, l) {
+  function okStatic(id, r, l, loose) {
+    let bad = false;
     for (const m of marks) {
       if (hit(r, m.r, 6)) return false;
-      if (m.id !== id && leadHits(l, [m.r[0] + 6, m.r[1], m.r[2] - 6, m.r[3]])) return false;
+      if (!loose && m.id !== id && leadHits(l, [m.r[0] + 6, m.r[1], m.r[2] - 6, m.r[3]])) return false;
     }
-    for (const f of fixed) if (hit(r, f, MARGIN) || leadHits(l, f)) return false;
+    fixed.forEach((f, k) => { if (hit(r, f, MARGIN) || (!(loose && k < softFixed) && leadHits(l, f))) bad = true; });
+    if (bad) return false;
     return true;
   }
-  function domain(t) {
+  function domain(t, loose = false) {
     const { x, y } = pos[t.id], w = t.w, all = [];
     for (const ry of grid) {
       let sy, ay, dist;
@@ -85,7 +88,7 @@ export function layoutLabels({ dots, want, fixed = [], topLimit = 12, seed = 1, 
         const ax = Math.min(Math.max(x, L + 24), L + w - 24);
         const c = { cost: dist * 6 + Math.abs(ax - x) * 3 + Math.abs(L + 24 - x) * 0.2,
                     r: [L, ry, L + w, ry + LH], l: [x, sy, ax, ay] };
-        if (okStatic(t.id, c.r, c.l)) row.push(c);
+        if (okStatic(t.id, c.r, c.l, loose)) row.push(c);
       }
       row.sort((a, b) => a.cost - b.cost);
       all.push(...row.slice(0, perRow));
@@ -93,7 +96,17 @@ export function layoutLabels({ dots, want, fixed = [], topLimit = 12, seed = 1, 
     return all.sort((a, b) => a.cost - b.cost);
   }
 
-  let items = want.map(t => ({ ...t, D: domain(t) }));
+  // если места нет совсем (значок зажат соседями сверху и снизу), выноске разрешено пройти под чужим значком:
+  // лучше линия под значком, чем красный поезд без подписи
+  // у подписей с флагом loose (красные) такие места есть всегда как запасные: дороже обычных, берутся, когда обычные заняты
+  let items = want.map(t => {
+    const D = domain(t);
+    if (D.length && !t.loose) return { ...t, D };
+    const key = c => c.r.join(","), have = new Set(D.map(key));
+    const extra = domain(t, true).filter(c => !have.has(key(c))).map(c => ({ ...c, cost: c.cost + 3000 }));
+    return { ...t, D: [...D, ...extra] };
+  });
+  const empty = items.filter(t => !t.D.length).map(t => t.id);
   const byId = Object.fromEntries(items.map(t => [t.id, t]));
   const dropped = items.filter(t => !t.D.length).map(t => t.id);
 
@@ -114,6 +127,36 @@ export function layoutLabels({ dots, want, fixed = [], topLimit = 12, seed = 1, 
           c = cand; break;
         }
       }
+      // место занято одной-двумя подписями важнее: пробуем пересадить их на другие места; пересаженная может
+      // вытеснить только подписи менее важные, чем t (они уходят в очередь), – берём вариант с наименьшим вытеснением
+      if (!c) {
+        let best = null;
+        for (const cand of t.D.slice(0, 200)) {
+          const all = Object.keys(sel).filter(u => !pairOk(cand, sel[u]));
+          const conf = all.filter(u => byId[u].prio >= t.prio), lo = all.filter(u => byId[u].prio < t.prio);
+          if (!conf.length || conf.length > 2 || lo.length > 4) continue;
+          const rest = Object.keys(sel).filter(u => !all.includes(u));
+          const moves = {}, bump = new Set(lo);
+          for (const u of conf) {
+            let pick = null, pickBump = null;
+            for (const c2 of byId[u].D) {
+              if (!pairOk(c2, cand) || Object.values(moves).some(o => !pairOk(c2, o))) continue;
+              const b = rest.filter(x => !pairOk(c2, sel[x]));
+              if (b.some(x => byId[x].prio >= t.prio)) continue;
+              if (!pick || b.length < pickBump.length) { pick = c2; pickBump = b; if (!b.length) break; }
+            }
+            if (!pick) break;
+            moves[u] = pick; pickBump.forEach(x => bump.add(x));
+          }
+          if (Object.keys(moves).length !== conf.length) continue;
+          if (!best || bump.size < best.bump.size) best = { cand, moves, bump };
+          if (!bump.size) break;
+        }
+        if (best) {
+          best.bump.forEach(x => { delete sel[x]; pending.push(byId[x]); });
+          Object.assign(sel, best.moves); c = best.cand;
+        }
+      }
       if (c) sel[t.id] = c;
     }
     const placed = {};
@@ -121,7 +164,7 @@ export function layoutLabels({ dots, want, fixed = [], topLimit = 12, seed = 1, 
     const lost = want.map(t => t.id).filter(id => !sel[id]);
     // проверка правила: у снятой подписи нет места, где ей мешали бы только подписи с меньшим опозданием
     const unfair = lost.filter(id => byId[id].D.some(c => Object.keys(sel).every(u => pairOk(c, sel[u]) || byId[u].prio < byId[id].prio)));
-    return { placed, dropped: lost, unfair, ms: performance.now() - t0 };
+    return { placed, dropped: lost, unfair, empty, ms: performance.now() - t0 };
   }
   items = items.filter(t => t.D.length);
 
