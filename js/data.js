@@ -55,6 +55,11 @@ export const SAMPLE = {
 const WD = ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"];
 const pad = n => String(n).padStart(2, "0");
 const hm = m => `${pad(Math.floor(((m % 1440) + 1440) % 1440 / 60))}:${pad(((m % 60) + 60) % 60)}`;
+// Шкала опозданий (решение 04.12.2026): обычные до 30 мин – норма (серый), 30–60 – внимание (жёлтый), от 1 ч – красный;
+// скоростные строже: до 15 / 15–30 / от 30 мин. Поезд с НС – всегда красный. "g" | "a" | "r".
+export const delayLvl = (t, ns = false) => ns ? "r"
+  : t.speed ? (t.delay < 15 ? "g" : t.delay < 30 ? "a" : "r")
+  : (t.delay < 30 ? "g" : t.delay < 60 ? "a" : "r");
 export function plural(n, one, few, many) {
   const a = Math.abs(n) % 100, b = a % 10;
   if (a > 10 && a < 20) return many;

@@ -1,7 +1,7 @@
 [hidden]{display:none!important}
 :root{
   --bezel:#22262c; --bezel-edge:#3b414a;
-  --bg:#0e1116; --panel:#161b22; --line:#1f2630; --line2:#2b3440;
+  --bg:#0e1116; --panel:#161b22; --line:#1f2630; --line2:#2b3440; --zone-edge:#3d4857;
   --text:#e8edf2; --sec:#a9b3bf; --mut:#838d9a;
   --amb:#f2b233; --red:#ff4d4d; --rbg:#1a0507; --green:#3ccb7f; --orange:#ff7a1a;
   /* значки (заливка и знак) отдельно от текста: в светлой теме текст темнее, чем заливка значка */
@@ -14,7 +14,7 @@
 }
 /* светлая тема – палитра светлых ТКП и РМ в Figma (контраст текста ≥ 4,5:1, значков ≥ 3:1) */
 :root[data-theme="light"]{
-  --bg:#f3f5f7; --panel:#ffffff; --line:#e4e8ed; --line2:#d3d9e0;
+  --bg:#f3f5f7; --panel:#ffffff; --line:#e4e8ed; --line2:#d3d9e0; --zone-edge:#b4bec9;
   --text:#14181e; --sec:#4a5562; --mut:#5c6672;
   --amb:#8a5600; --red:#c62828; --rbg:#fde7e7; --green:#15703f; --orange:#a84300;
   --amb-mk:#c48600; --red-mk:#d92d2d; --green-mk:#178a4c; --orange-mk:#c85000;
@@ -88,6 +88,9 @@ body.present .board-wrap{border-radius:0;box-shadow:none}
   white-space:nowrap}
 .board p{margin:0}
 .z{position:absolute;background:var(--panel);border-radius:20px;overflow:hidden}
+/* рамка зоны: без неё тёмные панели сливаются с фоном и зоны читаются как одна стена текста;
+   :where – нулевая специфичность, красная рамка НС (.z2-ns, .z5-ns) её перекрывает */
+:where(.z:not(.z1,.z7,.z8),.card){box-shadow:inset 0 0 0 7px var(--zone-edge)}
 .row{display:flex;align-items:center}
 .mk{flex:none;display:block}
 .mk-r{display:inline-flex;align-items:center;justify-content:center;background:var(--red-mk);color:var(--glyph-r);font-weight:700;line-height:1}
@@ -95,56 +98,62 @@ body.present .board-wrap{border-radius:0;box-shadow:none}
 svg.mk{overflow:visible}
 /* светлая тема: значки на карте – с белой обводкой, иначе жёлтый к заливке полигона ниже 3:1 */
 .map-mk .b-a{stroke:var(--ring);stroke-width:7;stroke-linejoin:round;paint-order:stroke}
-span.map-mk.mk-r{box-shadow:var(--ring-shadow)}
-:root[data-theme="light"] .z2-ns .mk-r{background:#fff;color:var(--ns-bg)}
+/* квадратные значки «!» (svg): красный – НС и опоздание от 1 ч, жёлтый – отказ; серая точка – опоздание в пределах нормы */
+.mk-sq .b-r{fill:var(--red-mk)} .mk-sq .g-r{fill:var(--glyph-r)} .mk-sq .b-q{fill:var(--amb-mk)} .mk-sq .g-q{fill:var(--glyph-a)}
+.mk-n circle{fill:var(--sec)}
+.map-mk.mk-sq .b-r{stroke:var(--ring);stroke-width:9;paint-order:stroke}
+:root[data-theme="light"] .z2-ns .mk-sq .b-r{fill:#fff} :root[data-theme="light"] .z2-ns .mk-sq .g-r{fill:var(--ns-bg)}
 #theme[aria-pressed="true"]{background:var(--panel);border-color:var(--line2);color:var(--text)}
 .amb{color:var(--amb)} .red{color:var(--red)} .sec{color:var(--sec)} .mut{color:var(--mut)} .sb{font-weight:600}
 
-.z1{left:3240px;top:0;width:2160px;height:238px;background:var(--line);border-radius:0}
+.z1{left:3234px;top:0;width:2166px;height:244px;background:var(--line);border-radius:0}
 /* как в Figma (Z1 В/Г): «Обновлено» прижато к правому краю (поле 28) и стоит по верхней строке даты */
-.z1-in{position:absolute;left:82px;right:28px;top:28px;display:flex;gap:60px;align-items:center}
+.z1-in{position:absolute;left:88px;right:28px;top:28px;display:flex;gap:60px;align-items:center}
 .z1-time{font-size:120px;font-weight:700;line-height:144px}
 .z1-date{font-size:76px;font-weight:500;line-height:91px;color:var(--sec)}
 .z1-fresh{margin-left:auto;align-self:flex-start;display:flex;flex-direction:column;align-items:flex-end;font-size:76px;font-weight:500;line-height:91px}
 .z1-fresh .row{gap:14px}
 .stale{color:var(--orange)}
 
-.z2{left:856px;top:12px;width:2360px;height:112px;z-index:2}
-.z2-ok{position:absolute;left:40px;top:11px;gap:18px;font-size:75px;font-weight:600;line-height:90px}
+.z2{left:850px;top:12px;width:2372px;height:118px;z-index:2}
+.z2-ok{position:absolute;left:46px;top:11px;gap:18px;font-size:75px;font-weight:600;line-height:90px}
 .z2-ns{height:300px;background:var(--ns-bg);box-shadow:inset 0 0 0 8px var(--red-mk);color:#fff}
-.z2-ns>.mk-r{position:absolute;left:56px;top:70px}
+.z2-ns>.mk{position:absolute;left:62px;top:70px}
 .ns-title,.ns-min{position:absolute;top:21px;font-size:96px;font-weight:700;line-height:110px}
 .ns-sub,.ns-min-sub{position:absolute;top:167px;font-size:75px;line-height:86px}
-.ns-title,.ns-sub{left:256px}
-.ns-min,.ns-min-sub{right:120px;text-align:right}
+.ns-title,.ns-sub{left:262px}
+.ns-min,.ns-min-sub{right:126px;text-align:right}
 
-.z3{left:3240px;top:262px;width:1304px;height:370px;padding:5px 44px}
+.z3{left:3234px;top:256px;width:1316px;height:382px;padding:11px 50px}
 .z3-row{display:flex;justify-content:space-between;align-items:center;font-size:75px;line-height:90px}
 .z3-row .row{gap:16px}
 .z3-head{color:var(--sec)} .z3-head p:first-child{font-weight:500}
 .z3-num{font-size:80px;line-height:90px} .z3-num b{font-weight:600} .z3-num .sep{color:var(--sec)}
 
-.z4{left:856px;top:148px;width:2360px;height:1410px}
+.z4{left:850px;top:142px;width:2372px;height:1422px}
+.z4-in{position:absolute;left:6px;top:6px;width:2360px;height:1410px}
 .map-base,.map-svg{position:absolute;left:0;top:0;width:2360px;height:1410px}
 .map-mk{position:absolute}
 .lbl{position:absolute;height:180px;padding:4px 16px;background:var(--lbl-bg);border-radius:12px;display:flex;flex-direction:column;
   justify-content:center;font-size:75px;font-weight:600;line-height:1.15;overflow:hidden}
 .lbl-ns{width:390px;height:100px;flex-direction:row;align-items:center;gap:22px;background:var(--lbl-ns-bg);box-shadow:inset 0 0 0 5px var(--red-mk)}
 
-.z5{left:3240px;top:656px;width:1304px;height:906px;padding:2px 44px;font-size:73px;line-height:88px}
+.z5{left:3234px;top:650px;width:1316px;height:918px;padding:8px 50px;font-size:73px;line-height:88px}
 .z5 hr{border:0;height:3px;background:var(--line2);margin:0}
-.z5 .kv{display:flex;justify-content:space-between;align-items:baseline;padding-top:4px;color:var(--sec)}
+.z5 .kv{display:flex;justify-content:space-between;align-items:baseline;padding-top:9px;padding-bottom:8px;color:var(--text)}
+.z5 .kv>p:first-child{font-weight:500}
+.z5 .kv>p:last-child{color:var(--sec)}
 .z5 .kv .row{gap:14px}
 .z5 .kv b{font-size:90px;line-height:100px;font-weight:600;color:var(--text)}
 .z5 .kv b.amb{color:var(--amb)}
-.z5 .sub{color:var(--sec)}
-.z5 .sub:last-child{padding-bottom:4px}
-.z5-ns{padding:74px 44px;box-shadow:inset 0 0 0 8px var(--red-mk);color:var(--text);display:flex;flex-direction:column;gap:14px}
+.z5 .sub{color:var(--sec);font-size:60px;line-height:74px;margin-top:-8px;padding-bottom:8px}
+.z5 .sub+.sub{margin-top:-8px}
+.z5-ns{padding:80px 50px;box-shadow:inset 0 0 0 8px var(--red-mk);color:var(--text);display:flex;flex-direction:column;gap:14px}
 .z5-ns hr{background:var(--line);margin:20px 0}
 .z5-ns .log{display:flex;gap:20px} .z5-ns .log .t{width:200px;color:var(--sec);font-weight:500}
 .z5-ns .log.next{font-weight:600} .z5-ns .log.next .t{color:var(--amb);font-weight:600}
 
-.z6{top:1582px;width:718px;height:906px;padding:12px 20px}
+.z6{top:1576px;width:730px;height:912px;padding:18px 26px 12px}
 .z6-name{font-size:73px;font-weight:600;line-height:87px}
 .z6 .st{gap:12px;font-size:73px;font-weight:500;line-height:87px}
 .z6-tr{font-size:57px;line-height:68px;color:var(--sec)}
@@ -153,26 +162,31 @@ span.map-mk.mk-r{box-shadow:var(--ring-shadow)}
 .t-row b{font-weight:600;flex:none}
 .t-row span{min-width:0;overflow:hidden;text-overflow:ellipsis}
 
-.z7,.z8{background:none;display:flex;flex-direction:column;gap:24px;width:820px;border-radius:0;overflow:hidden}
-.z7{left:12px;top:12px;height:2126px} .z8{left:4568px;top:262px;height:1876px}
+.z7,.z8{background:none;display:flex;flex-direction:column;gap:12px;width:826px;border-radius:0;overflow:hidden}
+.z7{left:12px;top:12px;height:2126px} .z8{left:4562px;top:256px;height:1882px}
+/* промежуток карточек 12 px, освободившееся место – внутрь карточек */
+.z7 .card{padding-right:26px} .z7 .card+.card{padding-top:34px} .z8 .card{padding-left:34px;padding-top:34px}
+.z7 .card:not(:last-child),.z8 .card:not(:last-child){padding-bottom:38px}
 .card{background:var(--panel);border-radius:20px;padding:28px 20px 32px 28px;font-size:76px;line-height:91px;white-space:normal}
 .card .name{font-weight:600}
 .card .ev{display:flex;gap:14px;align-items:flex-start;color:var(--amb);font-weight:500}
 .card .ev .mk{margin-top:16px}
 .card .ev.red{color:var(--red)}
+.card .ev .ev2{color:var(--text)}
 .mk-q{background:var(--amb-mk);color:var(--glyph-a)}
 
 /* несколько НС */
-.z2-multi{padding:12px 44px}
+.z2-multi{padding:12px 50px}
 .ns-row{display:flex;align-items:center;gap:24px;height:92px}
 .ns-txt{flex:1;min-width:0;font-size:75px;line-height:90px;overflow:hidden;text-overflow:ellipsis}
 .ns-txt b{font-weight:700}
 .ns-t{font-size:75px;font-weight:700;line-height:90px}
-.z5-multi{padding:20px 44px}
+.z5-multi{padding:26px 50px}
 .ns-head{display:flex;justify-content:space-between;font-weight:700}
 
 /* группа поездов на карте: плашка с числом (красные + жёлтые) */
 .grp{height:72.8px;border-radius:14px;background:var(--bg);box-shadow:inset 0 0 0 6px var(--amb-mk);display:flex;align-items:center;
   justify-content:center;gap:2px;font-size:52px;font-weight:700;line-height:1}
 .grp-r{box-shadow:inset 0 0 0 6px var(--red-mk)}
+.grp-g{box-shadow:inset 0 0 0 6px var(--sec)}
 .grp i{font-style:normal;color:var(--sec);font-weight:600}

@@ -3,7 +3,7 @@
 // и подробности каждого поезда (категория, маршрут, дорога, паспорт, состав, техоперации) достраиваются здесь.
 // Всё детерминировано: один и тот же поезд в одной смене всегда выглядит одинаково.
 import { rng } from "./labels.js";
-import { POLYS, plural } from "./data.js";
+import { POLYS, plural, delayLvl } from "./data.js";
 import { placeStation } from "./geo.js";
 
 const pad = n => String(n).padStart(2, "0");
@@ -15,10 +15,11 @@ const R = key => { const r = rng(hash(key) || 1); return { r, int: (a, b) => a +
 export const fmtDelay = m => (m < 0 ? "−" : m > 0 ? "+" : "") + `${Math.floor(Math.abs(m) / 60)}:${pad(Math.abs(m) % 60)}`;
 export const nf = n => n.toLocaleString("ru-RU").replace(/ /g, " ");
 export const v1 = v => v.toFixed(1).replace(".", ",");
-// правило РМ: до +0:05 включительно – по графику; больше 4 ч – критично
+// правило РМ: до +0:05 включительно – по графику; дальше шкала ТКП (delayLvl): обычные 30 / 60 мин, скоростные 15 / 30 мин
 export const ON_TIME = 5;
 export const RED_MIN = 240;
-export const lvl = (x, ns) => ns || x.delay > RED_MIN ? "red" : x.delay > ON_TIME ? "amb" : "ok";
+// та же шкала, что на ТКП (data.js, delayLvl): серый «в норме» – и вовремя, и опоздание в пределах шкалы
+export const lvl = (x, ns) => x.delay <= ON_TIME && !ns ? "ok" : ({ g: "ok", a: "amb", r: "red" })[delayLvl(x, ns)];
 
 // станции из макета, которых нет в каталоге: координаты нужны, чтобы поезд встал на карту ТКП (НС с РМ)
 export const EXTRA_ST = { "Пенза-1": [53.2, 45.0], "Грязи-Воронежские": [52.5, 39.95], "Крымская": [44.93, 38.0], "Тамбов-1": [52.73, 41.43],

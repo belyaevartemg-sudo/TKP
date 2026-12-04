@@ -94,13 +94,14 @@ const SORTS = INFRA ? [["t", "Время", -1]] : CREWS ? [["left", "До кон
 const dur = m => `${Math.floor(Math.abs(m) / 60)}:${String(Math.abs(m) % 60).padStart(2, "0")}`;
 const num = id => +id.replace(/\D/g, "");
 // фильтры в заголовках: в макете – «Категория», «Дорога», «Полигон», «Отметки»; «Опоздание» добавлено
-const delayGroup = x => nsIds.has(x.id) ? "НС" : x.delay > 240 ? "более 4 ч" : x.delay >= 60 ? "1–4 ч" : x.delay > 5 ? "до 1 ч" : x.delay >= 0 ? "по графику" : "раньше графика";
+const delayGroup = x => { if (nsIds.has(x.id)) return "НС"; if (x.delay < 0) return "раньше графика"; if (x.delay <= 5) return "по графику";
+  const l = lvl(x, false); return l === "red" ? "красный" : l === "amb" ? "жёлтый" : "в норме"; };
 const markList = x => { const m = [nsIds.has(x.id) && "НС", x.stale && "данные устарели", x.ctl && "на контроле", x.kids && "дети", x.stop].filter(Boolean); return m.length ? m : ["без отметок"]; };
 const TFILTERS = {
   cat: { title: "Категория", val: x => [x.cat], order: ["Скоростной", "Фирменный", "Скорый", "Пассажирский"] },
   road: { title: "Дорога", val: x => [x.road] },
   poly: { title: "Полигон", val: x => [x.poly], order: POLYS },
-  delay: { title: "Опоздание", val: x => [delayGroup(x)], order: ["НС", "более 4 ч", "1–4 ч", "до 1 ч", "по графику", "раньше графика"] },
+  delay: { title: "Опоздание", val: x => [delayGroup(x)], order: ["НС", "красный", "жёлтый", "в норме", "по графику", "раньше графика"] },
   marks: { title: "Отметки", val: x => markList(x), order: ["НС", "данные устарели", "на контроле", "дети", "стоянка", "прибыл", "без отметок"] },
 };
 // РМ «Бригады» (191:4347): фильтры «Опоздание», «Депо», «Статус»; «Полигон» – ярлыком над таблицей (колонки нет)
@@ -229,15 +230,16 @@ tbl.addEventListener("scroll", rowsInfo);
 function renderLate() {
   if (CREWS) return renderWho();
   const sc = scope(), lbl = scopeLabel(), list = sc.flatMap(p => ALL[p]), late = list.filter(x => x.delay > 5), reg = late.filter(x => !x.speed), sp = late.filter(x => x.speed);
-  const red = x => x.delay > 240 || nsIds.has(x.id);
-  const c = [[reg.filter(x => x.delay < 60 && !red(x)).length, sp.filter(x => x.delay <= 30 && !red(x)).length, "до 1 ч / до 30 мин", "a"],
-             [reg.filter(x => x.delay >= 60 && !red(x)).length, sp.filter(x => x.delay > 30 && !red(x)).length, "1–4 ч / более 30 мин", "a"],
-             [reg.filter(red).length, null, "более 4 ч", "r"]];
+  const L = x => lvl(x, nsIds.has(x.id)), cnt = (arr, l) => arr.filter(x => L(x) === l).length;
+  const c = [[cnt(reg, "ok"), cnt(sp, "ok"), "до 30 / до 15 мин", "n"],
+             [cnt(reg, "amb"), cnt(sp, "amb"), "30–60 / 15–30 мин", "a"],
+             [cnt(reg, "red"), cnt(sp, "red"), "более 1 ч / 30 мин", "r"]];
   const b = blocks();
   const v = (n, cls) => `<span class="${n ? cls : "mut"}">${n ?? "–"}</span>`;
   $("#late").innerHTML = `<div>
     <div class="k h"><h2>Опоздания · ${lbl}</h2><span>обычн. / скоростн.</span></div>
-    ${c.map(([r, s, t, m]) => `<div class="k">${m === "r" ? mk.r(24) : mk.a(24)}<span>${t}</span><span class="v">${v(r, m === "r" ? "red" : "amb")} / ${s == null ? '<span class="' + (r ? "red" : "mut") + '">–</span>' : v(s, "amb")}</span></div>`).join("")}
+    ${c.map(([r, s, t, m]) => { const cls = m === "r" ? "red" : m === "a" ? "amb" : "sec";
+      return `<div class="k">${m === "r" ? mk.r(24) : m === "a" ? mk.a(24) : mk.n(24)}<span>${t}</span><span class="v">${v(r, cls)} / ${v(s, cls)}</span></div>`; }).join("")}
   </div><div>
     <div class="s"><span>Отправлено</span><b>${b.sent} из ${b.plan} · ${b.pct} %</b></div>
     <div class="s"><span class="c">${b.delayedDep ? mk.a(24) + " " : ""}Задержано отправление</span><b class="${b.delayedDep ? "amb" : ""}">${b.delayedDep}</b></div>
@@ -376,12 +378,14 @@ function netHtml(ns) {
   return `<section class="p lead-net" aria-label="Сеть по полигонам">
     <div class="bh"><h2>Сеть по полигонам</h2><span class="sec">${ns ? "" : "с запада на восток · "}опаздывают ${lateN} из ${nf(tot)}</span></div>
     <div class="net-cols">${POLYS.map(p => {
-      const list = lateOf(p), n = list.length, hasNs = list.some(x => nsIds.has(x.id)), red = hasNs || list.some(x => x.delay > 240);
-      const st = !n ? `<span class="st grn">${mk.g(22)}по графику</span>` : `<span class="st ${red ? "red" : "amb"}">${red ? mk.r(22) : mk.a(22)}${plural(n, "опаздывает", "опаздывают", "опаздывают")} ${n}${hasNs ? " · НС" : ""}</span>`;
+      const list = lateOf(p), n = list.length, hasNs = list.some(x => nsIds.has(x.id));
+      const att = list.filter(x => lvl(x, nsIds.has(x.id)) !== "ok"), red = att.some(x => lvl(x, nsIds.has(x.id)) === "red");
+      const st = !n ? `<span class="st grn">${mk.g(22)}по графику</span>` : !att.length ? `<span class="st sec">${mk.n(22)}в норме</span>`
+        : `<span class="st">${red ? mk.r(22) : mk.a(22)}${plural(att.length, "опаздывает", "опаздывают", "опаздывают")} <b class="${red ? "red" : "amb"}">${att.length}</b>${hasNs ? " · НС" : ""}</span>`;
       const shown = n > MAX ? list.slice(0, MAX - 1) : list;
       return `<div><div class="net-h"><p class="nm"><b class="pn">${p}</b>${st}</p><small>${pl(ALL[p].length, "поезд", "поезда", "поездов")} в пути</small></div>
-        ${n ? shown.map(x => { const r = nsIds.has(x.id) || x.delay > 240;
-          return `<button type="button" class="nt${nsIds.has(x.id) ? " ns" : ""}${ui.sel === x.id ? " sel" : ""}" data-open="${esc(x.id)}" aria-pressed="${ui.sel === x.id}" aria-label="Паспорт ${esc(x.id)}"><b>${esc(x.id)}${x.speed ? "(ск)" : ""}</b><b class="${r ? "red" : "amb"}">${fmtDelay(x.delay)}</b><span class="${nsIds.has(x.id) ? "red" : "sec"}">${esc(shortSt(x.station))}</span></button>`; }).join("")
+        ${n ? shown.map(x => { const lv = lvl(x, nsIds.has(x.id));
+          return `<button type="button" class="nt${nsIds.has(x.id) ? " ns" : ""}${ui.sel === x.id ? " sel" : ""}" data-open="${esc(x.id)}" aria-pressed="${ui.sel === x.id}" aria-label="Паспорт ${esc(x.id)}"><b>${esc(x.id)}${x.speed ? "(ск)" : ""}</b><b class="${lv === "red" ? "red" : lv === "amb" ? "amb" : "sec"}">${fmtDelay(x.delay)}</b><span class="${nsIds.has(x.id) ? "red" : "sec"}">${esc(shortSt(x.station))}</span></button>`; }).join("")
           + (n > MAX ? `<p class="nt sec">ещё ${pl(n - shown.length, "поезд", "поезда", "поездов")}</p>` : "")
           : `<p class="nt mut">отклонений нет</p>`}</div>`; }).join("")}</div></section>`;
 }
@@ -769,7 +773,7 @@ const ck = v => v ? mk.g(24) : '<span class="mut">–</span>';
 function passHtml(x) {
   const P = passport(x, S.data, stations, isSample()), ns = nsIds.has(x.id), l = lvl(x, ns);
   const nsRec = nsl.find(n => n.train === x.id), nsCarN = carOfNs(nsRec);
-  const lvTxt = ns ? `нештатная ситуация · ${nsRec.kind}` : x.delay > 240 ? "опоздание более 4 ч · критично" : x.delay >= 60 ? "опоздание 1–4 ч" : x.delay > 5 ? "опоздание до 1 ч" : x.delay < 0 ? "раньше графика" : "по графику";
+  const lvTxt = ns ? `нештатная ситуация · ${nsRec.kind}` : l === "red" ? `опоздание более ${x.speed ? "30 мин" : "1 ч"} · критично` : l === "amb" ? `опоздание ${x.speed ? "15–30 мин" : "30–60 мин"}` : x.delay > 5 ? "опоздание в пределах нормы" : x.delay < 0 ? "раньше графика" : "по графику";
   const tabs = [["gen", "Общее"], ["comp", "Состав"], ["ops", "Техоперации"]];
   let body;
   if (ui.tab === "gen") {
