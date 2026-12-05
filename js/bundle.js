@@ -698,8 +698,8 @@ function mapLayers(d, nsl, stOf, opts) {
     groups.forEach(g => { g.x = g.sx; g.y = g.sy; });
   }
   const dots = groups.map(g => ({ id: g.id, x: g.x, y: g.y, hw: g.w / 2 }));
-  // в режиме НС подписаны только красные (жёлтые – только значки), иначе все
-  const toLabel = groups.filter(g => !nsl.length || g.red);
+  // При НС остаются только подписи из nsHtml; значки остальных поездов рисуются как обычно.
+  const toLabel = nsl.length ? [] : groups;
   const want = toLabel.map(g => ({ id: g.id, w: opts.labelWidth({ id: g.text, speed: false, delay: g.lead.delay }), prio: pr(g.lead), loose: g.lv === "r" }));
   const res = layoutLabels({ dots, want, fixed, softFixed: halos.length, topLimit: nsl.length ? 175 : 12, seed: opts.seed || 1, budgetMs: opts.budgetMs || (want.length > 24 ? 2500 : 1500) });
   let lines = "", labels = "", marks = "";
@@ -858,7 +858,7 @@ function draw(quiet = false) {
   const src = (state.source === "sample" ? "смена из макета" : state.source === "seed" ? `${state.heavy ? "загруженная" : "случайная"} смена №${state.seed}` : "свои данные") +
     (state.added.length ? ` + ${state.added.length} ${plural(state.added.length, "поезд добавлен", "поезда добавлено", "поездов добавлено")}` : "");
   const nsNote = state.mode !== "norm" ? (st.ns ? ` · НС: ${st.ns}` : " · в этой смене нет поезда для НС") : "";
-  stat.innerHTML = `${src} · опаздывают <b>${st.total}</b> · значков на карте <b>${st.marks}</b>${st.grouped ? ` (групп ${st.grouped})` : ""} · подписано <b>${st.labeled}</b>` +
+  stat.innerHTML = `${src} · опаздывают <b>${st.total}</b> · значков на карте <b>${st.marks}</b>${st.grouped ? ` (групп ${st.grouped})` : ""} · подписано <b>${st.labeled + st.ns}</b>` +
     (st.dropped.length ? ` · без подписи (не уместились): <b>${st.dropped.join(", ")}</b>` : "") +
     ` · раскладка <b>${st.ms} мс</b>${nsNote}`;
   $("#ns").setAttribute("aria-pressed", state.mode !== "norm");

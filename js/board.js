@@ -222,8 +222,8 @@ export function mapLayers(d, nsl, stOf, opts) {
     groups.forEach(g => { g.x = g.sx; g.y = g.sy; });
   }
   const dots = groups.map(g => ({ id: g.id, x: g.x, y: g.y, hw: g.w / 2 }));
-  // в режиме НС подписаны только красные (жёлтые – только значки), иначе все
-  const toLabel = groups.filter(g => !nsl.length || g.red);
+  // При НС остаются только подписи из nsHtml; значки остальных поездов рисуются как обычно.
+  const toLabel = nsl.length ? [] : groups;
   const want = toLabel.map(g => ({ id: g.id, w: opts.labelWidth({ id: g.text, speed: false, delay: g.lead.delay }), prio: pr(g.lead), loose: g.lv === "r" }));
   const res = layoutLabels({ dots, want, fixed, softFixed: halos.length, topLimit: nsl.length ? 175 : 12, seed: opts.seed || 1, budgetMs: opts.budgetMs || (want.length > 24 ? 2500 : 1500) });
   let lines = "", labels = "", marks = "";
